@@ -17,7 +17,7 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
     let edge: Edge
     let content: () -> Content
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> PopoverCoordinator { PopoverCoordinator() }
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
@@ -36,7 +36,7 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: NSView, coordinator: PopoverCoordinator) {
         coordinator.popover?.close()
     }
 
@@ -44,30 +44,32 @@ private struct PopoverAnchor<Content: View>: NSViewRepresentable {
     private var root: AnyView {
         AnyView(content().modifier(Themed()).defaultAppStorage(Launch.defaults))
     }
+}
 
-    final class Coordinator: NSObject, NSPopoverDelegate {
-        var popover: NSPopover?
-        var close: () -> Void = {}
+/// Owns the open popover for `PopoverAnchor`. Kept outside the generic view: nested in it, Swift 6.3's
+/// optimizer crashed on its deinit (signal 11 in EarlyPerfInliner), which broke the release build.
+private final class PopoverCoordinator: NSObject, NSPopoverDelegate {
+    var popover: NSPopover?
+    var close: () -> Void = {}
 
-        func show(_ root: AnyView, from view: NSView, edge: NSRectEdge) {
-            guard popover == nil, view.window != nil else { return }
-            let popover = NSPopover()
-            popover.behavior = .transient
-            popover.animates = true
-            popover.delegate = self
-            let hosting = NSHostingController(rootView: root)
-            hosting.sizingOptions = .preferredContentSize
-            popover.contentViewController = hosting
-            self.popover = popover
-            popover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
-        }
+    func show(_ root: AnyView, from view: NSView, edge: NSRectEdge) {
+        guard popover == nil, view.window != nil else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+        let hosting = NSHostingController(rootView: root)
+        hosting.sizingOptions = .preferredContentSize
+        popover.contentViewController = hosting
+        self.popover = popover
+        popover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
+    }
 
-        func popoverDidClose(_ notification: Notification) {
-            popover?.contentViewController = nil
-            popover?.delegate = nil
-            popover = nil
-            close()
-        }
+    func popoverDidClose(_ notification: Notification) {
+        popover?.contentViewController = nil
+        popover?.delegate = nil
+        popover = nil
+        close()
     }
 }
 
