@@ -22,6 +22,14 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      # The runner's default Xcode can be older than the one the app is written against, and an older
+      # Swift compiler crashed building it (signal 11). Use the newest Xcode the image has.
+      - name: Use the newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          echo "$xcode"
+          swift --version
       - name: Test the core
         working-directory: core
         run: cargo test --locked

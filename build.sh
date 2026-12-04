@@ -66,6 +66,8 @@ bin="$swift_scratch/$config/$name"
 build_log=$(mktemp)
 if ! swift build -c "$config" --product "$name" --scratch-path "$swift_scratch" "${test_tools[@]}" > "$build_log" 2>&1; then
   grep -E "error|warning:" "$build_log" | grep -v "^\[" || tail -20 "$build_log"
+  # A compiler crash says which file and declaration it was on; show that (all of it on CI).
+  if [[ -n "${CI:-}" ]]; then tail -150 "$build_log"; else grep -E -A3 "Stack dump|While (evaluating|emitting|type-checking|SILGen|running pass)" "$build_log" | head -40; fi
   rm -f "$build_log"
   echo "build failed"
   exit 1
