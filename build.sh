@@ -64,13 +64,29 @@ bin="$swift_scratch/$config/$name"
 # SwiftPM does not track the Rust archive, so force a relink when it changed.
 [[ -f "$bin" && "$rust_lib.a" -nt "$bin" ]] && rm -f "$bin"
 build_log=$(mktemp)
-if ! swift build -c "$config" --product "$name" --scratch-path "$swift_scratch" "${test_tools[@]}" > "$build_log" 2>&1; then
-  grep -E "error|warning:" "$build_log" | grep -v "^\[" || tail -20 "$build_log"
-  # A compiler crash says which file and declaration it was on; show that (all of it on CI).
-  if [[ -n "${CI:-}" ]]; then tail -150 "$build_log"; else grep -E -A3 "Stack dump|While (evaluating|emitting|type-checking|SILGen|running pass)" "$build_log" | head -40; fi
-  rm -f "$build_log"
-  echo "build failed"
-  exit 1
+swift_build() { swift build -c "$config" --product "$name" --scratch-path "$swift_scratch" "${test_tools[@]}" > "$build_log" 2>&1; }
+if ! swift_build; then
+  # A Swift compiler that crashes (a signal) on the size optimizer gets one more try with -O.
+  if [[ "$config" == release ]] && grep -q "due to signal" "$build_log"; then
+    crash=$(grep -E -m3 "error:|While (evaluating|emitting|type-checking|SILGen|running pass)" "$build_log" | tr '\n' ' ')
+    echo "the compiler crashed with -Osize; trying -O ($crash)"
+    [[ -n "${CI:-}" ]] && echo "::warning title=Swift compiler crashed with -Osize, retried with -O::$crash"
+    export OPENBOARD_SWIFT_OPTIMIZE=-O
+    swift_build && build_ok=1
+  fi
+  if [[ -z "${build_ok:-}" ]]; then
+    grep -E "error|warning:" "$build_log" | grep -v "^\[" || tail -20 "$build_log"
+    if [[ -n "${CI:-}" ]]; then
+      # Annotations show on the run page without signing in; the log doesn't.
+      grep -E -m8 "error:|Stack dump|While (evaluating|emitting|type-checking|SILGen|running pass)" "$build_log" | while IFS= read -r line; do echo "::error title=swift build::$line"; done
+      tail -150 "$build_log"
+    else
+      grep -E -A3 "Stack dump|While (evaluating|emitting|type-checking|SILGen|running pass)" "$build_log" | head -40
+    fi
+    rm -f "$build_log"
+    echo "build failed"
+    exit 1
+  fi
 fi
 # The Command Line Tools link with Xcode-only search paths; those warnings are harmless.
 grep -E "warning:" "$build_log" | grep -v -e "OpenBoardCore/OpenBoardCore.swift" -e "search path '/Library/Developer/CommandLineTools/Developer" || true

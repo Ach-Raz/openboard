@@ -4,6 +4,8 @@ import PackageDescription
 
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let rustCoreLibrary = "\(packageRoot)/core/target/release/libopenboard_core.a"
+// Release builds optimize for size; build.sh retries with -O if a compiler crashes on that.
+let releaseOptimization = ProcessInfo.processInfo.environment["OPENBOARD_SWIFT_OPTIMIZE"] ?? "-Osize"
 
 let package = Package(
     name: "OpenBoard",
@@ -30,7 +32,7 @@ let package = Package(
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
                 // Smaller code; SwiftUI does the heavy drawing, so the app's own code isn't hot.
-                .unsafeFlags(["-Osize"], .when(configuration: .release)),
+                .unsafeFlags([releaseOptimization], .when(configuration: .release)),
             ]
         ),
     ]
