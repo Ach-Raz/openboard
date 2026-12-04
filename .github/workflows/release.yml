@@ -11,6 +11,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Run it by hand from the Actions tab: Run workflow, then pick the tag under "Use workflow from".
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,6 +37,7 @@ jobs:
         run: cargo test --locked
       - name: Build the app and the DMG
         run: |
+          [[ "$GITHUB_REF_TYPE" == tag ]] || { echo "Run this on a tag (Use workflow from › Tags), like v0.1.0."; exit 1; }
           version="${GITHUB_REF_NAME#v}"
           VERSION="$version" ./build.sh --dmg
           cp "dist/OpenBoard-$version.dmg" dist/OpenBoard.dmg
