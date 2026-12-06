@@ -7,6 +7,17 @@ use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4 as gtk;
 use openboard_core::{Priority, Project, TaskKind, TaskStatus, ThemeMode};
 
+use crate::icons;
+
+thread_local! {
+    /// Whether the app is drawn dark: color tokens are lighter then, like the Mac's system colors.
+    static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_dark(dark: bool) {
+    DARK.set(dark);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Rgb(pub f64, pub f64, pub f64);
 
@@ -36,25 +47,55 @@ impl Rgb {
         format!("#{:02X}{:02X}{:02X}", b(self.0), b(self.1), b(self.2))
     }
 
-    /// Unknown tokens fall back to gray.
+    /// The macOS system color of a token, light or dark with the app. Unknown tokens fall back to gray.
     pub fn token(token: &str) -> Rgb {
-        let hex = match token {
-            "indigo" => "5856D6",
-            "blue" => "0A7AFF",
-            "teal" => "30B0C7",
-            "green" => "34C759",
-            "yellow" => "FFCC00",
-            "orange" => "FF9500",
-            "red" => "FF3B30",
-            "pink" => "FF2D55",
-            "purple" => "AF52DE",
-            _ => "8E8E93",
+        let (light, dark) = match token {
+            "indigo" => ("5856D6", "5E5CE6"),
+            "blue" => ("007AFF", "0A84FF"),
+            "teal" => ("59ADC4", "6AC4DC"),
+            "green" => ("28CD41", "32D74B"),
+            "yellow" => ("FFCC00", "FFD60A"),
+            "orange" => ("FF9500", "FF9F0A"),
+            "red" => ("FF3B30", "FF453A"),
+            "pink" => ("FF2D55", "FF375F"),
+            "purple" => ("AF52DE", "BF5AF2"),
+            _ => ("8E8E93", "98989D"),
         };
-        Rgb::hex(hex).unwrap_or(Rgb::gray(0.55))
+        Rgb::hex(if DARK.get() { dark } else { light }).unwrap_or(Rgb::gray(0.55))
     }
 
     pub fn rgba(self) -> gdk::RGBA {
         gdk::RGBA::new(self.0 as f32, self.1 as f32, self.2 as f32, 1.0)
+    }
+}
+
+/// A color as hue, saturation, and brightness, each 0 to 1: what the theme editor's handles move.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Hsb(pub f64, pub f64, pub f64);
+
+impl Hsb {
+    pub fn of(c: Rgb) -> Hsb {
+        let (max, min) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+        let d = max - min;
+        let hue = if d == 0.0 {
+            0.0
+        } else if max == c.0 {
+            ((c.1 - c.2) / d).rem_euclid(6.0)
+        } else if max == c.1 {
+            (c.2 - c.0) / d + 2.0
+        } else {
+            (c.0 - c.1) / d + 4.0
+        };
+        Hsb(hue / 6.0, if max == 0.0 { 0.0 } else { d / max }, max)
+    }
+
+    pub fn rgb(self) -> Rgb {
+        let h = self.0.rem_euclid(1.0) * 6.0;
+        let f = |n: f64| {
+            let k = (n + h).rem_euclid(6.0);
+            self.2 - self.2 * self.1 * k.min(4.0 - k).clamp(0.0, 1.0)
+        };
+        Rgb(f(5.0), f(3.0), f(1.0))
     }
 }
 
@@ -65,8 +106,10 @@ pub fn theme_colors(project: &Project) -> Vec<Rgb> {
 }
 
 /// Named colors for this project and appearance, then the fixed rules. Every color is mixed here to
-/// an opaque one, so the window paints one gradient and flat fills: nothing to blend per frame.
-pub fn stylesheet(project: Option<&Project>, dark: bool, accent: &str) -> String {
+/// an opaque one, so the window paints two gradients and flat fills: nothing to blend per frame.
+/// The numbers are the Mac app's (`ThemeBackground`): the sidebar takes the gradient at
+/// 0.25 + 0.55 x intensity, the page a wash of it at 0.22 x intensity.
+pub fn stylesheet(project: Option<&Project>, dark: bool, accent: Rgb) -> String {
     let (colors, mode, intensity) = match project {
         Some(p) => (theme_colors(p), p.theme_mode, p.theme_intensity.clamp(0, 100) as f64 / 100.0),
         None => (vec![Rgb::gray(0.5)], ThemeMode::Auto, 0.0),
@@ -85,48 +128,60 @@ pub fn stylesheet(project: Option<&Project>, dark: bool, accent: &str) -> String
     let base = Rgb::gray(if side_dark { 0.13 } else { 0.965 });
     let strength = (0.25 + 0.55 * intensity) * if side_dark { 0.8 } else { 1.0 };
     let win = stops.map(|s| base.mix(s, strength).css());
-    let middle = stops[1];
-    let page = Rgb::gray(if dark { 0.2 } else { 0.95 }).mix(middle, intensity * if dark { 0.2 } else { 0.25 });
+    // The page: the window background color with the same gradient washed over it.
+    let page_base = Rgb::gray(if dark { 0.196 } else { 0.925 });
+    let wash = intensity * if dark { 0.55 } else { 0.7 } * 0.22;
+    let pages = stops.map(|s| page_base.mix(s, wash));
+    let page = pages[1];
     let lane = page.mix(Rgb::gray(0.0), if dark { 0.12 } else { 0.035 });
     let card = if dark { Rgb::gray(0.12) } else { Rgb::gray(1.0) };
     let fg = |is_dark: bool| if is_dark { "#F5F5F7" } else { "#1D1D1F" };
-    // Grain is a small noise tile over the gradient, there only for projects that turn it up.
-    let grain = project.and_then(|p| grain_tile(side_dark, p.theme_grain.clamp(0, 100))).map(|uri| {
-        format!(
-            "window.ob-ob {{ background-image: url(\"{uri}\"), linear-gradient(135deg, @win_a, @win_b, @win_c); \
-             background-repeat: repeat, no-repeat; background-size: 64px 64px, cover; }}\n"
-        )
-    });
+    // Grain is a small noise tile over the gradients, there only for projects that turn it up; the
+    // page takes it at half strength.
+    let percent = project.map(|p| p.theme_grain.clamp(0, 100)).unwrap_or(0);
+    let grain = |selector: &str, colors: &str, uri: Option<String>| {
+        uri.map(|uri| {
+            format!(
+                "{selector} {{ background-image: url(\"{uri}\"), linear-gradient(135deg, {colors}); \
+                 background-repeat: repeat, no-repeat; background-size: 64px 64px, cover; }}\n"
+            )
+        })
+        .unwrap_or_default()
+    };
     format!(
         "@define-color win_a {};\n@define-color win_b {};\n@define-color win_c {};\n@define-color sb_fg {};\n\
+         @define-color page_a {};\n@define-color page_c {};\n\
          @define-color page_bg {};\n@define-color page_fg {};\n@define-color lane_bg {};\n@define-color card_bg {};\n\
-         @define-color border {};\n@define-color accent {};\n{}{}",
+         @define-color border {};\n@define-color accent {};\n{}{}{}",
         win[0],
         win[1],
         win[2],
         fg(side_dark),
+        pages[0].css(),
+        pages[2].css(),
         page.css(),
         fg(dark),
         lane.css(),
         card.css(),
         if dark { "rgba(255,255,255,0.10)" } else { "rgba(0,0,0,0.10)" },
-        Rgb::token(accent).css(),
+        accent.css(),
         include_str!("style.css"),
-        grain.unwrap_or_default()
+        grain("window.ob-ob", "@win_a, @win_b, @win_c", grain_tile(side_dark, percent * 10)),
+        grain(".ob-page", "@page_a, @page_bg, @page_c", if wash > 0.0 { grain_tile(dark, percent * 5) } else { None }),
     )
 }
 
-/// The noise tile for a grain strength, written once to the cache folder; its URI. Seeded like the
-/// Mac app's, so the pattern is the same. White specks on a dark sidebar, black on a light one.
-fn grain_tile(dark: bool, percent: i64) -> Option<String> {
-    if percent == 0 {
+/// The noise tile for a grain strength (in thousandths), written once to the cache folder; its URI.
+/// Seeded like the Mac app's, so the pattern is the same. White specks on dark, black on light.
+fn grain_tile(dark: bool, permille: i64) -> Option<String> {
+    if permille == 0 {
         return None;
     }
     let path =
-        glib::user_cache_dir().join(format!("OpenBoard/grain-{}-{percent}.png", if dark { "dark" } else { "light" }));
+        glib::user_cache_dir().join(format!("OpenBoard/grain-{}-{permille}.png", if dark { "dark" } else { "light" }));
     if !path.exists() {
         const SIDE: usize = 128;
-        let strength = percent as f64 / 100.0 * if dark { 0.08 } else { 0.14 };
+        let strength = permille as f64 / 1000.0 * if dark { 0.08 } else { 0.14 };
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
         for _ in 0..SIDE * SIDE {
@@ -400,27 +455,35 @@ pub fn flow(chips: Vec<(gtk::Box, i32)>, max: i32) -> gtk::Box {
     rows
 }
 
-/// A project's emoji, or its first letter on its color.
-pub fn project_tile(project: &Project, size: i32) -> gtk::Overlay {
-    let overlay = gtk::Overlay::new();
-    let is_emoji = project.icon.chars().next().is_some_and(|c| !c.is_ascii());
-    let color = theme_colors(project)[0];
-    overlay.set_child(Some(&glyph(Glyph::Tile(color), size)));
-    let text = if is_emoji {
-        project.icon.clone()
-    } else {
-        project.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
-    };
-    let letter = gtk::Label::new(None);
-    letter.set_markup(&format!(
-        "<span size=\"{}\">{}</span>",
-        size * 1024 * if is_emoji { 60 } else { 52 } / 100,
-        glib::markup_escape_text(&text)
-    ));
-    letter.add_css_class("ob-tile-letter");
-    overlay.add_overlay(&letter);
-    overlay.set_valign(gtk::Align::Center);
-    overlay
+/// The path of the icon drawn for an SF Symbol name. Names from older Mac versions come without
+/// `.fill`, and a name we have no drawing for shows the folder.
+pub fn symbol(name: &str) -> &'static str {
+    let find = |name: &str| icons::SYMBOLS.iter().find(|(sf, _)| *sf == name).map(|(_, path)| *path);
+    find(name)
+        .or_else(|| find(&format!("{name}.fill")))
+        .or_else(|| name.strip_suffix(".fill").and_then(find))
+        .or_else(|| find("folder.fill"))
+        .unwrap_or_default()
+}
+
+pub fn is_emoji(icon: &str) -> bool {
+    icon.chars().next().is_some_and(|c| !c.is_ascii())
+}
+
+/// A project's icon on its own, never on a color tile: its emoji or its symbol; a folder without one.
+pub fn project_tile(project: &Project, size: i32) -> gtk::Widget {
+    project_icon(&project.icon, size)
+}
+
+pub fn project_icon(icon: &str, size: i32) -> gtk::Widget {
+    if !is_emoji(icon) {
+        return glyph(Glyph::Symbol(symbol(icon)), size).upcast();
+    }
+    let emoji = gtk::Label::new(None);
+    emoji.set_markup(&format!("<span size=\"{}\">{}</span>", size * 1024 * 60 / 100, glib::markup_escape_text(icon)));
+    emoji.set_size_request(size, size);
+    emoji.set_valign(gtk::Align::Center);
+    emoji.upcast()
 }
 
 // ---- drawn icons ----
@@ -432,7 +495,10 @@ pub enum Glyph {
     Prio(Priority),
     Kind(TaskKind),
     Dot(Rgb),
-    Tile(Rgb),
+    /// A project icon: SVG path data from `icons`.
+    Symbol(&'static str),
+    /// A project without an icon in the bottom bar.
+    Bullet,
 }
 
 pub fn icon(name: &'static str) -> gtk::DrawingArea {
@@ -489,7 +555,7 @@ fn poly(cr: &cairo::Context, points: &[(f64, f64)]) {
     }
 }
 
-fn rrect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+pub fn rrect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.new_sub_path();
     cr.arc(x + w - r, y + r, r, -PI / 2.0, 0.0);
     cr.arc(x + w - r, y + h - r, r, 0.0, PI / 2.0);
@@ -498,9 +564,159 @@ fn rrect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-fn circle(cr: &cairo::Context, x: f64, y: f64, r: f64) {
+pub fn circle(cr: &cairo::Context, x: f64, y: f64, r: f64) {
     cr.new_sub_path();
     cr.arc(x, y, r, 0.0, PI * 2.0);
+}
+
+/// One SVG arc from the current point, as a Cairo arc on a turned and stretched circle.
+#[allow(clippy::too_many_arguments)]
+fn svg_arc(
+    cr: &cairo::Context,
+    from: (f64, f64),
+    rx: f64,
+    ry: f64,
+    turn: f64,
+    large: bool,
+    sweep: bool,
+    to: (f64, f64),
+) {
+    let (mut rx, mut ry) = (rx.abs(), ry.abs());
+    if rx == 0.0 || ry == 0.0 || from == to {
+        return cr.line_to(to.0, to.1);
+    }
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let (dx, dy) = ((from.0 - to.0) / 2.0, (from.1 - to.1) / 2.0);
+    let (x, y) = (cos * dx + sin * dy, -sin * dx + cos * dy);
+    let wide = (x * x / (rx * rx) + y * y / (ry * ry)).sqrt();
+    if wide > 1.0 {
+        rx *= wide;
+        ry *= wide;
+    }
+    let below = rx * rx * y * y + ry * ry * x * x;
+    let mut k = ((rx * rx * ry * ry - below) / below).max(0.0).sqrt();
+    if large == sweep {
+        k = -k;
+    }
+    let (cx, cy) = (k * rx * y / ry, -k * ry * x / rx);
+    let (start, end) = (((y - cy) / ry).atan2((x - cx) / rx), ((-y - cy) / ry).atan2((-x - cx) / rx));
+    let _ = cr.save();
+    cr.translate(cos * cx - sin * cy + (from.0 + to.0) / 2.0, sin * cx + cos * cy + (from.1 + to.1) / 2.0);
+    cr.rotate(turn.to_radians());
+    cr.scale(rx, ry);
+    if sweep {
+        cr.arc(0.0, 0.0, 1.0, start, end)
+    } else {
+        cr.arc_negative(0.0, 0.0, 1.0, start, end)
+    }
+    let _ = cr.restore();
+}
+
+/// Adds SVG path data to the Cairo path: the commands the icons in `icons` use (M L H V C S Q A Z,
+/// absolute and relative). Anything else ends the path there.
+pub fn svg_path(cr: &cairo::Context, data: &str) {
+    let bytes = data.as_bytes();
+    let mut at = 0;
+    let skip = |at: &mut usize| {
+        while bytes.get(*at).is_some_and(|b| matches!(b, b' ' | b',' | b'\n')) {
+            *at += 1;
+        }
+    };
+    let number = |at: &mut usize| {
+        skip(at);
+        let start = *at;
+        if matches!(bytes.get(*at), Some(b'-' | b'+')) {
+            *at += 1;
+        }
+        let mut dot = false;
+        while let Some(b) = bytes.get(*at) {
+            match b {
+                b'0'..=b'9' => {}
+                b'.' if !dot => dot = true,
+                _ => break,
+            }
+            *at += 1;
+        }
+        data[start..*at].parse::<f64>().unwrap_or(0.0)
+    };
+    // An arc's two flags are single digits and may be written without a separator.
+    let flag = |at: &mut usize| {
+        skip(at);
+        *at += 1;
+        bytes.get(*at - 1) == Some(&b'1')
+    };
+    let (mut cur, mut start, mut control) = ((0.0, 0.0), (0.0, 0.0), None::<(f64, f64)>);
+    while at < bytes.len() {
+        skip(&mut at);
+        let Some(&command) = bytes.get(at) else { break };
+        at += 1;
+        let relative = command.is_ascii_lowercase();
+        let mut first = true;
+        loop {
+            skip(&mut at);
+            let more = bytes.get(at).is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'+'));
+            if !more && !(first && command.eq_ignore_ascii_case(&b'z')) {
+                break;
+            }
+            let origin = if relative { cur } else { (0.0, 0.0) };
+            let point = |at: &mut usize| (origin.0 + number(at), origin.1 + number(at));
+            let mut next_control = None;
+            match command.to_ascii_uppercase() {
+                b'M' if first => {
+                    cur = point(&mut at);
+                    start = cur;
+                    cr.move_to(cur.0, cur.1);
+                }
+                b'M' | b'L' => {
+                    cur = point(&mut at);
+                    cr.line_to(cur.0, cur.1);
+                }
+                b'H' => {
+                    cur.0 = origin.0 + number(&mut at);
+                    cr.line_to(cur.0, cur.1);
+                }
+                b'V' => {
+                    cur.1 = origin.1 + number(&mut at);
+                    cr.line_to(cur.0, cur.1);
+                }
+                b'C' | b'S' => {
+                    // S starts from the last curve's second control point, mirrored.
+                    let c1 = if command.eq_ignore_ascii_case(&b'c') {
+                        point(&mut at)
+                    } else {
+                        control.map(|c: (f64, f64)| (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1)).unwrap_or(cur)
+                    };
+                    let (c2, to) = (point(&mut at), point(&mut at));
+                    cr.curve_to(c1.0, c1.1, c2.0, c2.1, to.0, to.1);
+                    next_control = Some(c2);
+                    cur = to;
+                }
+                b'Q' => {
+                    let (c, to) = (point(&mut at), point(&mut at));
+                    let third = |a: f64, b: f64| a + (b - a) * 2.0 / 3.0;
+                    cr.curve_to(third(cur.0, c.0), third(cur.1, c.1), third(to.0, c.0), third(to.1, c.1), to.0, to.1);
+                    cur = to;
+                }
+                b'A' => {
+                    let (rx, ry, turn) = (number(&mut at), number(&mut at), number(&mut at));
+                    let (large, sweep) = (flag(&mut at), flag(&mut at));
+                    let to = point(&mut at);
+                    svg_arc(cr, cur, rx, ry, turn, large, sweep, to);
+                    cur = to;
+                }
+                b'Z' => {
+                    cr.close_path();
+                    cur = start;
+                }
+                _ => return,
+            }
+            control = next_control;
+            first = false;
+            if command.eq_ignore_ascii_case(&b'z') {
+                break;
+            }
+        }
+    }
 }
 
 /// `on_dark`: the text is light, so type colors are lifted to stay readable.
@@ -515,9 +731,15 @@ fn draw(g: &Glyph, cr: &cairo::Context, on_dark: bool) {
             circle(cr, 8.0, 8.0, 5.0);
             let _ = cr.fill();
         }
-        Glyph::Tile(color) => {
-            src(cr, color, 1.0);
-            rrect(cr, 0.0, 0.0, 16.0, 16.0, 4.0);
+        Glyph::Symbol(path) => {
+            // A little smaller than its box, as SF Symbols sit in theirs.
+            cr.translate(1.5, 1.5);
+            cr.scale(13.0 / 256.0, 13.0 / 256.0);
+            svg_path(cr, path);
+            let _ = cr.fill();
+        }
+        Glyph::Bullet => {
+            circle(cr, 8.0, 8.0, 3.0);
             let _ = cr.fill();
         }
         Glyph::Status(status) => match status {
@@ -697,6 +919,8 @@ fn draw_icon(name: &str, cr: &cairo::Context) {
             poly(cr, &[(12.0, 4.0), (4.0, 12.0)]);
         }
         "chevron" => poly(cr, &[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
+        "back" => poly(cr, &[(10.0, 4.0), (6.0, 8.0), (10.0, 12.0)]),
+        "minus" => poly(cr, &[(3.0, 8.0), (13.0, 8.0)]),
         "kanban" => {
             rrect(cr, 2.5, 3.0, 11.0, 10.0, 1.5);
             poly(cr, &[(6.2, 3.0), (6.2, 13.0)]);
@@ -760,13 +984,41 @@ mod tests {
 
     #[test]
     fn stylesheet_defines_every_color_the_rules_use() {
-        let css = stylesheet(None, true, "blue");
+        let css = stylesheet(None, true, Rgb::token("blue"));
         for line in include_str!("style.css").lines() {
             for name in line.split('@').skip(1) {
                 let name: String = name.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                 assert!(css.contains(&format!("@define-color {name} ")), "{name} is used but never defined");
             }
         }
+    }
+
+    #[test]
+    fn hue_saturation_brightness_round_trips() {
+        for hex in ["#E5484D", "#12A594", "#3E63DD", "#FFFFFF", "#000000", "#747474"] {
+            let color = Rgb::hex(hex).unwrap();
+            assert_eq!(Hsb::of(color).rgb().css(), hex);
+        }
+        assert_eq!(Hsb(0.0, 1.0, 1.0).rgb().css(), "#FF0000");
+        assert_eq!(Hsb(1.0 / 3.0, 1.0, 1.0).rgb().css(), "#00FF00");
+    }
+
+    /// Every icon's path reads to its end and stays on the 256 grid: a misread number or arc flag
+    /// throws points far outside it.
+    #[test]
+    fn every_icon_path_draws_inside_its_grid() {
+        let surface = cairo::ImageSurface::create(cairo::Format::A8, 16, 16).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        assert!(icons::PICKER <= icons::SYMBOLS.len());
+        for (name, path) in icons::SYMBOLS {
+            cr.new_path();
+            svg_path(&cr, path);
+            let (x1, y1, x2, y2) = cr.fill_extents().unwrap();
+            assert!(x1 >= -1.0 && y1 >= -1.0 && x2 <= 257.0 && y2 <= 257.0, "{name}: {x1} {y1} {x2} {y2}");
+            assert!(x2 - x1 > 100.0 && y2 - y1 > 60.0, "{name} is too small: {x1} {y1} {x2} {y2}");
+        }
+        assert_eq!(symbol("star"), symbol("star.fill"));
+        assert_eq!(symbol("no.such.symbol"), symbol("folder.fill"));
     }
 
     #[test]

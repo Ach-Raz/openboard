@@ -5,9 +5,11 @@
 //! executable is the `openboard` agent command and never opens a display.
 
 mod dialogs;
+mod icons;
 mod markdown;
 mod pages;
 mod panel;
+mod pickers;
 mod sidebar;
 mod ui;
 
@@ -116,6 +118,9 @@ pub struct App {
     pub scroll: RefCell<HashMap<String, gtk::Adjustment>>,
     /// What the task panel last showed; it is rebuilt only when this changes, so typing survives.
     pub panel_key: RefCell<Option<panel::Key>>,
+    /// A project as the theme editor has it now, shown in place of the stored one until it closes.
+    /// A project that isn't created yet has no id.
+    pub preview: RefCell<Option<Project>>,
     css: gtk::CssProvider,
     last_css: RefCell<String>,
     pending: Cell<bool>,
@@ -143,6 +148,38 @@ impl App {
             1 => false,
             2 => true,
             _ => self.system.as_ref().is_some_and(|s| s.string("color-scheme") == "prefer-dark"),
+        }
+    }
+
+    /// The accent color: the chosen one, or the desktop's for `system`.
+    pub fn accent(&self) -> ui::Rgb {
+        let chosen = self.st.borrow().accent.clone();
+        if chosen == "system" { self.system_accent() } else { ui::Rgb::token(&chosen) }
+    }
+
+    /// The desktop's accent color (GNOME 47 and later); blue where there is none.
+    pub fn system_accent(&self) -> ui::Rgb {
+        let desktop = self
+            .system
+            .as_ref()
+            .filter(|s| s.settings_schema().is_some_and(|schema| schema.has_key("accent-color")))
+            .map(|s| s.string("accent-color").to_string());
+        ui::Rgb::token(desktop.as_deref().unwrap_or("blue"))
+    }
+
+    /// Loads the colors again, for the stored project or the one being previewed.
+    pub fn restyle(&self) {
+        let dark = self.dark();
+        ui::set_dark(dark);
+        let pid = self.st.borrow().pid.clone();
+        let shown = self.preview.borrow().clone().filter(|p| p.id.is_empty() || p.id == pid).or_else(|| self.project());
+        let css = ui::stylesheet(shown.as_ref(), dark, self.accent());
+        if *self.last_css.borrow() != css {
+            self.css.load_from_string(&css);
+            if let Some(settings) = gtk::Settings::default() {
+                settings.set_gtk_application_prefer_dark_theme(dark);
+            }
+            self.last_css.replace(css);
         }
     }
 
@@ -201,15 +238,7 @@ impl App {
     fn rebuild(self: &Rc<Self>) {
         self.pending.set(false);
         self.reload();
-        let dark = self.dark();
-        let css = ui::stylesheet(self.project().as_ref(), dark, &self.st.borrow().accent);
-        if *self.last_css.borrow() != css {
-            self.css.load_from_string(&css);
-            if let Some(settings) = gtk::Settings::default() {
-                settings.set_gtk_application_prefer_dark_theme(dark);
-            }
-            self.last_css.replace(css);
-        }
+        self.restyle();
         self.sidebar.set_visible(self.st.borrow().sidebar_shown());
         if self.st.borrow().dense {
             self.page.add_css_class("ob-dense");
@@ -476,6 +505,7 @@ fn build(application: &gtk::Application) {
         st: RefCell::new(state),
         scroll: RefCell::default(),
         panel_key: RefCell::default(),
+        preview: RefCell::default(),
         css,
         last_css: RefCell::default(),
         pending: Cell::new(false),
@@ -484,7 +514,11 @@ fn build(application: &gtk::Application) {
 
     if let Some(system) = &app.system {
         let a = app.clone();
-        system.connect_changed(Some("color-scheme"), move |_, _| a.refresh());
+        system.connect_changed(None, move |_, key| {
+            if matches!(key, "color-scheme" | "accent-color") {
+                a.refresh();
+            }
+        });
     }
 
     // The surface width, not the window's default size: a tiling compositor resizes without it.

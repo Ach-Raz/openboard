@@ -10,7 +10,11 @@ use gtk4 as gtk;
 use openboard_core::{ImportMode, NewProject, Project, TaskItem, TaskStatus, ThemeMode};
 
 use crate::ui::{self, Glyph, Item, Rgb};
-use crate::{A, View};
+use crate::{A, View, pickers};
+
+/// The accent colors of Settings, as in the Mac app.
+const ACCENTS: [&str; 10] =
+    ["system", "indigo", "blue", "purple", "pink", "red", "orange", "green", "teal", "graphite"];
 
 /// What a row of the Ctrl K bar does.
 type Run = Rc<dyn Fn()>;
@@ -189,110 +193,146 @@ pub fn new_task(app: &A, lane: Option<String>) {
     window.present();
 }
 
-/// The project form: name, key, icon, and theme. `None` makes a new project.
+/// The icon picker for a stored project: every pick saves at once.
+pub fn change_icon(app: &A, anchor: &impl IsA<gtk::Widget>, side: gtk::PositionType, project: &Project) {
+    let (a, pid) = (app.clone(), project.id.clone());
+    pickers::icon_picker(anchor, side, &project.icon, move |icon| {
+        // The project as it is now: its name or theme may have changed while the picker was open.
+        let stored = a.st.borrow().projects.iter().find(|p| p.id == pid).cloned();
+        if let Some(stored) = stored {
+            a.act(a.store.update_project(Project { icon: icon.to_string(), ..stored }));
+        }
+    });
+}
+
+/// The theme editor beside the sidebar: the window shows every change, and closing it saves.
+pub fn edit_theme(app: &A, project: &Project) {
+    let (a, b, pid) = (app.clone(), app.clone(), project.id.clone());
+    let anchor = if app.sidebar.is_visible() { &app.sidebar } else { &app.page };
+    pickers::theme_editor(
+        anchor,
+        gtk::PositionType::Right,
+        project.clone(),
+        move |draft| {
+            a.preview.replace(Some(draft.clone()));
+            a.restyle();
+        },
+        move |draft| {
+            b.preview.take();
+            let stored = b.st.borrow().projects.iter().find(|p| p.id == pid).cloned();
+            match (draft, stored) {
+                (Some(draft), Some(stored)) => {
+                    b.act(b.store.update_project(Project {
+                        theme_colors: draft.theme_colors.clone(),
+                        theme_mode: draft.theme_mode,
+                        theme_intensity: draft.theme_intensity,
+                        theme_grain: draft.theme_grain,
+                        ..stored
+                    }));
+                }
+                _ => b.restyle(),
+            }
+        },
+    );
+}
+
+/// The project form: name, key, icon, and theme. `None` makes a new project, which starts as the
+/// Mac app's does: a folder icon, the next color in the rotation, and the theme at half strength.
 pub fn edit_project(app: &A, project: Option<Project>) {
-    let (window, body) = modal(app, if project.is_some() { "Edit project" } else { "New project" }, 440);
+    let is_new = project.is_none();
+    let (window, body) = modal(app, if is_new { "New project" } else { "Project settings" }, 440);
+    let draft = Rc::new(RefCell::new(project.unwrap_or_else(|| Project {
+        id: String::new(),
+        name: String::new(),
+        notes: String::new(),
+        archived: false,
+        sort_order: 0,
+        created_at: 0,
+        key: String::new(),
+        icon: "folder".into(),
+        color: ui::TOKENS[app.st.borrow().projects.len() % ui::TOKENS.len()].into(),
+        theme_colors: Vec::new(),
+        theme_mode: ThemeMode::Auto,
+        theme_intensity: 50,
+        theme_grain: 0,
+    })));
     let name = gtk::Entry::new();
+    name.set_text(&draft.borrow().name);
     let key = gtk::Entry::new();
+    key.set_text(&draft.borrow().key);
     key.set_placeholder_text(Some("From the name, like WEB"));
     key.set_max_length(5);
     body.append(&field("Name", &name));
     body.append(&field("Key", &key));
 
-    // The icon is an emoji from the system picker; without one the tile shows the first letter.
-    // `None` means untouched, so a symbol name set on a Mac is kept as it is.
-    let icon: Rc<RefCell<Option<String>>> = Rc::default();
-    let emoji = project.as_ref().map(|p| p.icon.as_str()).filter(|i| !i.is_ascii()).unwrap_or("None");
-    let shown = gtk::Label::new(Some(emoji));
-    let chooser = gtk::EmojiChooser::new();
-    let (label, picked) = (shown.clone(), icon.clone());
-    chooser.connect_emoji_picked(move |_, emoji| {
-        label.set_text(emoji);
-        picked.replace(Some(emoji.to_string()));
-    });
-    let pick = gtk::MenuButton::new();
-    pick.set_child(Some(&shown));
-    pick.set_popover(Some(&chooser));
-    let icon_row = ui::hbox(8);
-    icon_row.append(&pick);
-    let (label, picked) = (shown.clone(), icon.clone());
-    icon_row.append(&ui::text_button("Clear", "pill", move || {
-        label.set_text("None");
-        picked.replace(Some(String::new()));
-    }));
-    body.append(&field("Icon", &icon_row));
-
-    // Up to three theme colors; the second and third count only when ticked.
-    let existing = project.as_ref().map(ui::theme_colors).unwrap_or_else(|| vec![Rgb::token("indigo")]);
-    let colors = ui::hbox(8);
-    let mut pickers = Vec::new();
-    for slot in 0..3 {
-        let picker = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
-        picker.set_rgba(&existing.get(slot).copied().unwrap_or(existing[0]).rgba());
-        let used = gtk::CheckButton::new();
-        used.set_active(slot < existing.len());
-        used.set_visible(slot > 0);
-        colors.append(&used);
-        colors.append(&picker);
-        pickers.push((used, picker));
-    }
-    body.append(&field("Colors", &colors));
-    let mode = gtk::DropDown::from_strings(&["System", "Light", "Dark"]);
-    body.append(&field("Sidebar", &mode));
-    let intensity = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
-    intensity.set_value(50.0);
-    body.append(&field("Intensity", &intensity));
-    let grain = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
-    grain.set_value(project.as_ref().map(|p| p.theme_grain as f64).unwrap_or(0.0));
-    body.append(&field("Grain", &grain));
-
-    if let Some(p) = &project {
-        name.set_text(&p.name);
-        key.set_text(&p.key);
-        mode.set_selected(match p.theme_mode {
-            ThemeMode::Auto => 0,
-            ThemeMode::Light => 1,
-            ThemeMode::Dark => 2,
+    // Icon and theme open the same pickers as the page; here they change the draft until Save.
+    let looks = ui::hbox(8);
+    let icon = gtk::Button::new();
+    icon.set_child(Some(&ui::project_icon(&draft.borrow().icon, 24)));
+    icon.add_css_class("ob-pill");
+    icon.set_tooltip_text(Some("Change Icon…"));
+    let d = draft.clone();
+    icon.connect_clicked(move |button| {
+        let (d, shown) = (d.clone(), button.clone());
+        let current = d.borrow().icon.clone();
+        pickers::icon_picker(button, gtk::PositionType::Bottom, &current, move |picked| {
+            d.borrow_mut().icon = picked.to_string();
+            shown.set_child(Some(&ui::project_icon(picked, 24)));
         });
-        intensity.set_value(p.theme_intensity as f64);
-    }
+    });
+    looks.append(&icon);
+    let theme = gtk::Button::with_label("Edit Theme…");
+    theme.add_css_class("ob-pill");
+    let (a, d) = (app.clone(), draft.clone());
+    theme.connect_clicked(move |button| {
+        let (a, d) = (a.clone(), d.clone());
+        let current = d.borrow().clone();
+        pickers::theme_editor(
+            button,
+            gtk::PositionType::Right,
+            current,
+            move |edited| {
+                {
+                    let mut d = d.borrow_mut();
+                    d.theme_colors = edited.theme_colors.clone();
+                    (d.theme_mode, d.theme_intensity, d.theme_grain) =
+                        (edited.theme_mode, edited.theme_intensity, edited.theme_grain);
+                }
+                a.preview.replace(Some(d.borrow().clone()));
+                a.restyle();
+            },
+            |_| {},
+        );
+    });
+    looks.append(&theme);
+    looks.append(&ui::spacer());
+    body.append(&field("Look", &looks));
+
+    // The window shows the draft's theme while the form is open, saved or not.
+    let a = app.clone();
+    window.connect_close_request(move |_| {
+        a.preview.take();
+        a.restyle();
+        glib::Propagation::Proceed
+    });
 
     let (a, weak, name_field) = (app.clone(), window.downgrade(), name.clone());
     let save = Rc::new(move || {
-        let theme_colors: Vec<String> = pickers
-            .iter()
-            .filter(|(used, _)| used.is_active())
-            .map(|(_, picker)| {
-                let c = picker.rgba();
-                Rgb(c.red() as f64, c.green() as f64, c.blue() as f64).css()
+        let draft =
+            Project { name: name_field.text().to_string(), key: key.text().to_string(), ..draft.borrow().clone() };
+        let saved = if is_new {
+            a.store.create_project_from(NewProject {
+                name: draft.name,
+                key: draft.key,
+                icon: draft.icon,
+                color: draft.color,
+                theme_colors: draft.theme_colors,
+                theme_mode: draft.theme_mode,
+                theme_intensity: draft.theme_intensity,
+                theme_grain: draft.theme_grain,
             })
-            .collect();
-        let theme_mode = [ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark][(mode.selected() as usize).min(2)];
-        let (name, key) = (name_field.text().to_string(), key.text().to_string());
-        let theme_intensity = intensity.value() as i64;
-        let theme_grain = grain.value() as i64;
-        let icon = icon.borrow().clone().or(project.as_ref().map(|p| p.icon.clone())).unwrap_or_default();
-        let saved = match &project {
-            Some(p) => a.store.update_project(Project {
-                name,
-                key,
-                icon,
-                theme_colors,
-                theme_mode,
-                theme_intensity,
-                theme_grain,
-                ..p.clone()
-            }),
-            None => a.store.create_project_from(NewProject {
-                name,
-                key,
-                icon,
-                color: String::new(),
-                theme_colors,
-                theme_mode,
-                theme_intensity,
-                theme_grain,
-            }),
+        } else {
+            a.store.update_project(draft)
         };
         if let Some(saved) = a.act(saved) {
             a.open_project(&saved.id);
@@ -303,7 +343,7 @@ pub fn edit_project(app: &A, project: Option<Project>) {
     });
     let on_enter = save.clone();
     name.connect_activate(move |_| on_enter());
-    body.append(&buttons(&window, "Save", move || save()));
+    body.append(&buttons(&window, if is_new { "Create" } else { "Save" }, move || save()));
     window.present();
 }
 
@@ -311,7 +351,14 @@ pub fn edit_project(app: &A, project: Option<Project>) {
 pub fn project_items(app: &A, project: &Project) -> Vec<Item> {
     let mut items = Vec::new();
     let (a, p) = (app.clone(), project.clone());
-    items.push(ui::item("Edit project…", move || edit_project(&a, Some(p.clone()))));
+    items.push(ui::item("Change Icon…", move || {
+        let anchor = if a.sidebar.is_visible() { &a.sidebar } else { &a.page };
+        change_icon(&a, anchor, gtk::PositionType::Right, &p);
+    }));
+    let (a, p) = (app.clone(), project.clone());
+    items.push(ui::item("Edit Theme…", move || edit_theme(&a, &p)));
+    let (a, p) = (app.clone(), project.clone());
+    items.push(ui::item("Project Settings…", move || edit_project(&a, Some(p.clone()))));
     let (at, count) = {
         let s = app.st.borrow();
         (s.projects.iter().position(|p| p.id == project.id).unwrap_or(0), s.projects.len())
@@ -367,14 +414,27 @@ pub fn settings(app: &A) {
     });
     body.append(&field("Appearance", &look));
 
-    let accents = gtk::DropDown::from_strings(&ui::TOKENS);
-    accents.set_selected(ui::TOKENS.iter().position(|t| *t == accent).unwrap_or(1) as u32);
-    let a = app.clone();
-    accents.connect_selected_notify(move |accents| {
-        a.st.borrow_mut().accent = ui::TOKENS[(accents.selected() as usize).min(ui::TOKENS.len() - 1)].into();
-        a.save_settings();
-        a.refresh();
-    });
+    // The Mac app's accent choices as dots; the first follows the desktop's accent color.
+    let accents = ui::hbox(2);
+    let dots: Rc<RefCell<Vec<(&str, gtk::Button)>>> = Rc::default();
+    for choice in ACCENTS {
+        let color = if choice == "system" { app.system_accent() } else { Rgb::token(choice) };
+        let tip = if choice == "system" { "Use the desktop's accent color" } else { choice };
+        let (a, all) = (app.clone(), dots.clone());
+        let dot = ui::button(&ui::glyph(Glyph::Dot(color), 22), "bare accent", tip, move || {
+            a.st.borrow_mut().accent = choice.into();
+            a.save_settings();
+            a.refresh();
+            for (name, dot) in all.borrow().iter() {
+                if *name == choice { dot.add_css_class("ob-on") } else { dot.remove_css_class("ob-on") }
+            }
+        });
+        if choice == accent {
+            dot.add_css_class("ob-on");
+        }
+        accents.append(&dot);
+        dots.borrow_mut().push((choice, dot));
+    }
     body.append(&field("Accent", &accents));
 
     // The app icons `install.sh` put beside the data: choosing one copies it over the installed icon.

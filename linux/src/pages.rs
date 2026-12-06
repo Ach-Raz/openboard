@@ -74,7 +74,14 @@ fn shell(
 ) {
     let head = ui::hbox(10);
     head.add_css_class("ob-page-head");
-    head.append(&ui::project_tile(project, 24));
+    // The icon opens the icon picker, as on the Mac.
+    let tile = gtk::Button::new();
+    tile.set_child(Some(&ui::project_tile(project, 24)));
+    tile.add_css_class("ob-bare");
+    tile.set_tooltip_text(Some("Change Icon…"));
+    let (a, p) = (app.clone(), project.clone());
+    tile.connect_clicked(move |tile| dialogs::change_icon(&a, tile, gtk::PositionType::Bottom, &p));
+    head.append(&tile);
     head.append(&ui::lbl(&project.name, "title"));
     let chevron = ui::icon("chevron");
     chevron.add_css_class("ob-dim");
