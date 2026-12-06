@@ -1,7 +1,8 @@
 /* Colors come from named colors that ui::stylesheet writes in front of this file. Classes carry an ob- prefix: desktop themes style .card, .sidebar, .title. */
 window.ob-ob { background: linear-gradient(135deg, @win_a, @win_b, @win_c); color: @page_fg; font-size: 13px; }
 window.ob-dialog-ob { background: @page_bg; color: @page_fg; font-size: 13px; }
-popover { color: @page_fg; }
+/* A menu takes the page's colors, not the desktop theme's: the theme can be dark while the page is light. */
+popover > contents, popover > arrow { background-color: @card_bg; color: @page_fg; }
 
 .ob-sidebar, .ob-panel { color: @sb_fg; }
 .ob-sidebar { padding: 4px 10px 8px 10px; }
@@ -80,3 +81,17 @@ windowcontrols.ob-lights > button.maximize { background: #28c840; }
 .ob-dense .ob-card { padding: 6px 8px; }
 .ob-dense .ob-card.ob-sel { padding: 5px 7px; }
 menubutton.ob-bare.ob-on > button { color: @accent; }
+
+/* Fields and menus in dialogs, menus, and the panel take their colors from the text around them, so
+   they read the same whatever the desktop theme: it can be dark while the app is set to light. */
+.ob-dialog-ob entry, .ob-panel entry:not(.ob-plain),
+.ob-dialog-ob dropdown > button, .ob-panel dropdown > button, popover dropdown > button,
+.ob-dialog-ob menubutton > button {
+  background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; box-shadow: none;
+}
+popover listview, popover listview > row { background: none; color: inherit; }
+popover label { color: inherit; }
+popover listview > row:hover, popover listview > row:selected { background: alpha(currentColor, 0.1); }
+checkbutton > check:not(:checked) { background: alpha(currentColor, 0.1); border: 1px solid @border; box-shadow: none; }
+.ob-dialog-ob textview > text { background: none; color: inherit; }
+.ob-dialog-ob textview { background: alpha(currentColor, 0.08); color: inherit; border: 1px solid @border; }
