@@ -87,6 +87,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --locked
       - name: Build the core (x64)
         working-directory: core
         run: cargo build --release --locked --lib --bin openboard
@@ -98,6 +101,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      - name: Test the C# core against the Rust DLL
+        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
       - name: Publish the app (x64 and ARM64)
         shell: pwsh
         run: |
@@ -108,6 +113,17 @@ jobs:
           dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
             -p:Version=$version -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Check the published files
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            foreach ($file in 'OpenBoard.exe', 'bin/openboard.exe', 'openboard_core.dll', 'Microsoft.UI.Xaml.dll', 'resources.pri') {
+              $path = "dist/OpenBoard-windows-$arch/$file"
+              if (-not (Test-Path $path)) { Write-Host "missing $path"; exit 1 }
+            }
+          }
+          $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
       - name: Pack
         shell: pwsh
         run: |

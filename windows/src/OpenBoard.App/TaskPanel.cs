@@ -368,19 +368,41 @@ public sealed class TaskPanel
     {
         pause.Stop();
         if (syncing || taskId is null) return;
-        var titleDirty = TitleUnsaved();
-        var notesDirty = NotesUnsaved();
-        if (!titleDirty && !notesDirty) return;
         var task = Model.Tasks.FirstOrDefault(item => item.Id == taskId);
         if (task is null) return;
+        var titleDirty = TitleUnsaved();
+        var notesDirty = NotesUnsaved();
+        if (!titleDirty && !notesDirty)
+        {
+            syncing = true;
+            try
+            {
+                if (title.FocusState == FocusState.Unfocused && task.Title != loadedTitle)
+                {
+                    loadedTitle = task.Title;
+                    title.Text = task.Title;
+                }
+                if (!notes.IsFocused && task.Notes != loadedNotes)
+                {
+                    loadedNotes = task.Notes;
+                    notes.Text = task.Notes;
+                }
+            }
+            finally
+            {
+                syncing = false;
+            }
+            return;
+        }
         var edited = task;
+        var savedTitle = false;
         if (titleDirty)
         {
             var newTitle = title.Text.Trim();
             if (newTitle.Length > 0)
             {
                 edited = edited with { Title = newTitle };
-                loadedTitle = title.Text;
+                savedTitle = true;
             }
             else if (title.FocusState == FocusState.Unfocused)
             {
@@ -390,12 +412,13 @@ public sealed class TaskPanel
                 loadedTitle = task.Title;
             }
         }
-        if (notesDirty)
-        {
-            edited = edited with { Notes = notes.Text };
-            loadedNotes = edited.Notes;
-        }
+        if (notesDirty) edited = edited with { Notes = notes.Text };
         if (!edited.Same(task)) Model.Save(edited);
+        if (Model.Tasks.FirstOrDefault(item => item.Id == taskId) is { } current)
+        {
+            if (savedTitle && current.Title == edited.Title) loadedTitle = title.Text;
+            if (notesDirty && current.Notes == edited.Notes) loadedNotes = current.Notes;
+        }
         UpdateSaveButtons();
     }
 }
