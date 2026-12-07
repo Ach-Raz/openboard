@@ -83,7 +83,7 @@ public sealed class SearchPalette
             new Border { Height = 1, Background = Ui.Divider }, footer);
         panel.Child = column;
         panel.Width = 600;
-        layer.SizeChanged += (_, e) => ResizePanel(e.NewSize.Width);
+        layer.SizeChanged += (_, e) => ResizePanel(e.NewSize.Width, e.NewSize.Height);
         panel.CornerRadius = new CornerRadius(8);
         panel.BorderThickness = new Thickness(1);
         panel.HorizontalAlignment = HorizontalAlignment.Center;
@@ -108,14 +108,22 @@ public sealed class SearchPalette
 
     public Button TitleBarButton() => titleBarButton;
 
-    private void ResizePanel(double width) =>
+    private void ResizePanel(double width, double height)
+    {
         panel.Width = Math.Clamp(width - 32, 0, Ui.UsesTintedOverlays ? 640 : 600);
+        var preferredTop = Ui.UsesTintedOverlays ? 108.0 : 70.0;
+        var top = height > 0 ? Math.Min(preferredTop, Math.Max(24, height * 0.12)) : preferredTop;
+        panel.Margin = new Thickness(0, top, 0, 0);
+        if (height > 0) scroll.MaxHeight = Math.Clamp(height - top - 140, 160, 420);
+    }
 
     public void UpdateTitleBarAppearance()
     {
         titleSearchIcon.Foreground = Ui.TextSecondary;
         titleSearchPrompt.Foreground = Ui.TextSecondary;
         titleSearchShortcut.Foreground = Ui.TextTertiary;
+        titleBarButton.Background = Ui.SubtleSecondary;
+        titleBarButton.BorderBrush = Ui.CardStroke;
     }
 
     public void Sync()
@@ -127,8 +135,6 @@ public sealed class SearchPalette
             Canvas.SetZIndex(layer, 50);
             shell.Root.Children.Add(layer);
         }
-        titleBarButton.Background = Ui.SubtleSecondary;
-        titleBarButton.BorderBrush = Ui.CardStroke;
         if (Model.IsSearching == shown) return;
         shown = Model.IsSearching;
         layer.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
@@ -144,10 +150,9 @@ public sealed class SearchPalette
             return;
         }
         previousFocus = FocusManager.GetFocusedElement(layer.XamlRoot) as Control;
-        ResizePanel(layer.ActualWidth);
+        ResizePanel(layer.ActualWidth, layer.ActualHeight);
         panel.Background = Ui.OverlayBackground();
         panel.CornerRadius = new CornerRadius(Ui.UsesTintedOverlays ? 16 : 8);
-        panel.Margin = new Thickness(0, Ui.UsesTintedOverlays ? 108 : 70, 0, 0);
         panel.BorderBrush = Ui.SurfaceStroke;
         field.Text = Model.SearchQuery;
         Refresh();

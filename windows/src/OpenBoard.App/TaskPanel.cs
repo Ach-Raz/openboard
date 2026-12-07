@@ -35,6 +35,9 @@ public sealed class TaskPanel
     private readonly StackPanel dates = new() { Spacing = 4 };
     private readonly DispatcherTimer pause = new() { Interval = TypingPause };
     private string? taskId;
+    private string loadedTitle = "";
+    private string loadedNotes = "";
+    private bool? renderedDark;
     private bool syncing;
     private bool showsHistory;
 
@@ -93,8 +96,7 @@ public sealed class TaskPanel
             SaveText();
         };
 
-        foreach (var value in Names.Kinds) kind.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.KindIcon(value), Ui.Text(value.Title())), Tag = value });
-        foreach (var value in Names.Priorities) priority.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.PriorityIcon(value), Ui.Text(value.Title())), Tag = value });
+        PopulateStaticChoices();
         status.Id("panel-status");
         kind.Id("panel-type");
         priority.Id("panel-priority");
@@ -187,6 +189,15 @@ public sealed class TaskPanel
     private static FrameworkElement Property(string name, string glyph, FrameworkElement control) =>
         Ui.Columns("96,*", Ui.Row(8, Ui.Icon(glyph, 13, Ui.TextSecondary), Ui.Text(name, 13, null, Ui.TextSecondary)), control);
 
+    private void PopulateStaticChoices()
+    {
+        kind.Items.Clear();
+        foreach (var value in Names.Kinds) kind.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.KindIcon(value), Ui.Text(value.Title())), Tag = value });
+        priority.Items.Clear();
+        foreach (var value in Names.Priorities) priority.Items.Add(new ComboBoxItem { Content = Ui.Row(8, Parts.PriorityIcon(value), Ui.Text(value.Title())), Tag = value });
+        renderedDark = Ui.IsDark;
+    }
+
     private void ShowTab()
     {
         detailsScroll.Visibility = showsHistory ? Visibility.Collapsed : Visibility.Visible;
@@ -211,6 +222,8 @@ public sealed class TaskPanel
         syncing = true;
         try
         {
+            var themeChanged = renderedDark != Ui.IsDark;
+            if (themeChanged) PopulateStaticChoices();
             foreach (var group in ((StackPanel)detailsScroll.Content).Children.OfType<Border>())
             {
                 group.Background = Ui.CardBackground;
@@ -220,8 +233,17 @@ public sealed class TaskPanel
             breadcrumb.Foreground = Ui.TextSecondary;
             identifier.Text = Model.Identifier(task);
             identifier.Foreground = Ui.TextPrimary;
-            if (isNew || (title.FocusState == FocusState.Unfocused && !TitleUnsaved(task))) title.Text = task.Title;
-            if (isNew || (!notes.IsFocused && !NotesUnsaved(task))) notes.Text = task.Notes;
+            if (isNew || (!TitleUnsaved() && title.FocusState == FocusState.Unfocused))
+            {
+                loadedTitle = task.Title;
+                title.Text = task.Title;
+            }
+            if (isNew || (!NotesUnsaved() && !notes.IsFocused))
+            {
+                loadedNotes = task.Notes;
+                notes.Text = task.Notes;
+            }
+            if (themeChanged) notes.RefreshTheme();
             if (isNew) detailsScroll.ChangeView(null, 0, null, true);
 
             status.Items.Clear();
@@ -247,7 +269,7 @@ public sealed class TaskPanel
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
             RenderDates(task);
-            UpdateSaveButtons(task);
+            UpdateSaveButtons();
             if (showsHistory) RenderHistory(task);
         }
         finally
@@ -325,33 +347,55 @@ public sealed class TaskPanel
     }
 
 
-    private bool TitleUnsaved(TaskItem task) => title.Text != task.Title;
-    private bool NotesUnsaved(TaskItem task) => notes.Text != task.Notes;
+    private bool TitleUnsaved() => title.Text != loadedTitle;
+    private bool NotesUnsaved() => notes.Text != loadedNotes;
 
     private void TextEdited()
     {
-        if (syncing || Model.SelectedTask is not { } task) return;
-        UpdateSaveButtons(task);
+        if (syncing || Model.SelectedTask is null) return;
+        UpdateSaveButtons();
         pause.Stop();
         pause.Start();
     }
 
-    private void UpdateSaveButtons(TaskItem task)
+    private void UpdateSaveButtons()
     {
-        saveTitle.Visibility = TitleUnsaved(task) ? Visibility.Visible : Visibility.Collapsed;
-        saveNotes.Visibility = NotesUnsaved(task) ? Visibility.Visible : Visibility.Collapsed;
+        saveTitle.Visibility = TitleUnsaved() ? Visibility.Visible : Visibility.Collapsed;
+        saveNotes.Visibility = NotesUnsaved() ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SaveText()
     {
         pause.Stop();
         if (syncing || taskId is null) return;
+        var titleDirty = TitleUnsaved();
+        var notesDirty = NotesUnsaved();
+        if (!titleDirty && !notesDirty) return;
         var task = Model.Tasks.FirstOrDefault(item => item.Id == taskId);
         if (task is null) return;
-        var newTitle = title.Text.Trim();
-        if (newTitle.Length == 0) newTitle = task.Title;
-        var edited = task with { Title = newTitle, Notes = notes.Text };
+        var edited = task;
+        if (titleDirty)
+        {
+            var newTitle = title.Text.Trim();
+            if (newTitle.Length > 0)
+            {
+                edited = edited with { Title = newTitle };
+                loadedTitle = title.Text;
+            }
+            else if (title.FocusState == FocusState.Unfocused)
+            {
+                syncing = true;
+                try { title.Text = task.Title; }
+                finally { syncing = false; }
+                loadedTitle = task.Title;
+            }
+        }
+        if (notesDirty)
+        {
+            edited = edited with { Notes = notes.Text };
+            loadedNotes = edited.Notes;
+        }
         if (!edited.Same(task)) Model.Save(edited);
-        if (Model.Tasks.FirstOrDefault(item => item.Id == taskId) is { } saved) UpdateSaveButtons(saved);
+        UpdateSaveButtons();
     }
 }

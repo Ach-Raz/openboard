@@ -100,13 +100,13 @@ public sealed class MainWindow : Window
         Root.ActualThemeChanged += (_, _) =>
         {
             Ui.IsDark = Root.ActualTheme == ElementTheme.Dark;
-            UpdateCaptionButtons();
+            UpdateChromeTheme();
             RenderNow();
         };
         Root.Loaded += (_, _) =>
         {
             Ui.IsDark = Root.ActualTheme == ElementTheme.Dark;
-            UpdateCaptionButtons();
+            UpdateChromeTheme();
             RenderNow();
         };
         poll.Tick += (_, _) => model.PollOutsideChanges();
@@ -289,18 +289,29 @@ public sealed class MainWindow : Window
         source.SetRegionRects(NonClientRegionKind.Passthrough, new[] { Rect(menuBar), Rect(palette.TitleBarButton()) });
     }
 
-    private void UpdateCaptionButtons()
+    public void UpdateChromeTheme()
     {
-        titleBarName.Foreground = Ui.TextPrimary;
-        palette.UpdateTitleBarAppearance();
-        var bar = AppWindow.TitleBar;
-        bar.ButtonBackgroundColor = Colors.Transparent;
-        bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        bar.ButtonForegroundColor = Ui.TextPrimaryColor;
-        bar.ButtonHoverBackgroundColor = Ui.IsDark ? Ui.Argb(0x15, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x0F, 0, 0, 0);
-        bar.ButtonHoverForegroundColor = Ui.TextPrimaryColor;
-        bar.ButtonPressedBackgroundColor = Ui.IsDark ? Ui.Argb(0x0B, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x0A, 0, 0, 0);
-        bar.ButtonInactiveForegroundColor = Ui.IsDark ? Ui.Argb(0x5D, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x5C, 0, 0, 0);
+        var titleDark = Backdrop.TitleBarIsDark();
+        titleBar.RequestedTheme = titleDark ? ElementTheme.Dark : ElementTheme.Light;
+        var saved = Ui.IsDark;
+        Ui.IsDark = titleDark;
+        try
+        {
+            titleBarName.Foreground = Ui.TextPrimary;
+            palette.UpdateTitleBarAppearance();
+            var bar = AppWindow.TitleBar;
+            bar.ButtonBackgroundColor = Colors.Transparent;
+            bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            bar.ButtonForegroundColor = Ui.TextPrimaryColor;
+            bar.ButtonHoverBackgroundColor = Ui.IsDark ? Ui.Argb(0x15, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x0F, 0, 0, 0);
+            bar.ButtonHoverForegroundColor = Ui.TextPrimaryColor;
+            bar.ButtonPressedBackgroundColor = Ui.IsDark ? Ui.Argb(0x0B, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x0A, 0, 0, 0);
+            bar.ButtonInactiveForegroundColor = Ui.IsDark ? Ui.Argb(0x5D, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x5C, 0, 0, 0);
+        }
+        finally
+        {
+            Ui.IsDark = saved;
+        }
     }
 
 
@@ -427,6 +438,7 @@ public sealed class MainWindow : Window
                 if (hasDraft == hadDraft)
                 {
                     Backdrop.Render();
+                    Sidebar.ApplyTheme();
                     NewProjectPage.Update(this);
                     return;
                 }

@@ -51,7 +51,7 @@ public static class NewProjectPage
             model.EditDraft(project => project with { Key = keyBox.Text });
             Update(shell);
         };
-        keyHint = Ui.Caption("");
+        keyHint = Ui.Caption("", shell.Sidebar.SecondaryInk);
 
         iconButton = new Button { Padding = new Microsoft.UI.Xaml.Thickness(10, 6, 12, 6) }.Id("new-project-icon");
         iconButton.Click += (_, _) => model.IconEditorProjectId = AppModel.DraftId;
@@ -63,8 +63,8 @@ public static class NewProjectPage
         cancel.HorizontalAlignment = HorizontalAlignment.Stretch;
 
         var column = Ui.Column(14,
-            Ui.Text("New Project", 20, FontWeights.SemiBold),
-            Ui.Text("Each project gets its own page, colors, and task ids.", 13, null, Ui.TextSecondary, wrap: true),
+            Ui.Text("New Project", 20, FontWeights.SemiBold, shell.Sidebar.PrimaryInk),
+            Ui.Text("Each project gets its own page, colors, and task ids.", 13, null, shell.Sidebar.SecondaryInk, wrap: true),
             name,
             Ui.Column(4, keyBox, keyHint),
             Ui.Row(8, iconButton, theme),
@@ -87,7 +87,7 @@ public static class NewProjectPage
             keyBox.PlaceholderText = key.Length == 0 ? "KEY" : key;
         }
         keyHint.Text = $"Tasks show as {(key.Length == 0 ? "KEY" : key)}-12";
-        iconButton.Content = Ui.Row(8, Parts.ProjectIcon(draft, 16), Ui.Text("Icon"));
+        iconButton.Content = Ui.Row(8, Parts.ProjectIcon(draft, 16, foreground: shell.Sidebar.PrimaryInk), Ui.Text("Icon", brush: shell.Sidebar.PrimaryInk));
     }
 
     private static void Create(MainWindow shell)

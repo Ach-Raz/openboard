@@ -17,11 +17,17 @@ public sealed class SidebarView
     private readonly Grid pages = new();
     private readonly Grid spaceBar = new() { Height = 52 };
     private readonly StackPanel homeArea = new() { Margin = new Thickness(8, 4, 8, 4) };
+    private readonly SolidColorBrush primaryInk = new();
+    private readonly SolidColorBrush secondaryInk = new();
+    private readonly SolidColorBrush tertiaryInk = new();
+    private readonly SolidColorBrush subtleFill = new();
     private Flyout? openFlyout;
     private string? openFlyoutKey;
 
     public SidebarPager Pager { get; }
     public FrameworkElement Element => root;
+    internal Brush PrimaryInk => primaryInk;
+    internal Brush SecondaryInk => secondaryInk;
     private AppModel Model => shell.Model;
 
     public SidebarView(MainWindow shell)
@@ -52,8 +58,16 @@ public sealed class SidebarView
 
     public void ShowAdjacent(int step) => Pager.ShowAdjacent(step);
 
-    public void ApplyTheme() =>
-        root.RequestedTheme = shell.Backdrop.SidebarIsDark() ? ElementTheme.Dark : ElementTheme.Light;
+    public void ApplyTheme()
+    {
+        var dark = shell.Backdrop.SidebarIsDark();
+        root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        primaryInk.Color = dark ? Ui.Argb(0xFF, 0xFF, 0xFF, 0xFF) : Ui.Argb(0xE4, 0, 0, 0);
+        secondaryInk.Color = dark ? Ui.Argb(0xC5, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x9E, 0, 0, 0);
+        tertiaryInk.Color = dark ? Ui.Argb(0x87, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x72, 0, 0, 0);
+        subtleFill.Color = dark ? Ui.Argb(0x0F, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x09, 0, 0, 0);
+        shell.UpdateChromeTheme();
+    }
 
     public void Render()
     {
@@ -81,7 +95,7 @@ public sealed class SidebarView
         homeArea.Children.Add(NavItem("", "Home", Model.Destination.IsHome, () => Model.Destination = Destination.Home, "sidebar-home"));
     }
 
-    public static FrameworkElement NavItem(string glyph, string title, bool selected, Action click, string id, UIElement? trailing = null,
+    private FrameworkElement NavItem(string glyph, string title, bool selected, Action click, string id, UIElement? trailing = null,
         FrameworkElement? icon = null)
     {
         var pill = new Border
@@ -95,8 +109,8 @@ public sealed class SidebarView
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         var content = Ui.Columns("auto,*,auto",
-            (UIElement?)icon ?? Ui.Icon(glyph, 16, Ui.TextPrimary).Margin(0, 0, 12, 0),
-            Ui.Text(title, 14, selected ? FontWeights.SemiBold : FontWeights.Normal),
+            (UIElement?)icon ?? Ui.Icon(glyph, 16, primaryInk).Margin(0, 0, 12, 0),
+            Ui.Text(title, 14, selected ? FontWeights.SemiBold : FontWeights.Normal, primaryInk),
             trailing);
         if (icon is not null) icon.Margin = new Thickness(0, 0, 12, 0);
         var grid = new Grid();
@@ -108,7 +122,7 @@ public sealed class SidebarView
             Content = grid,
             Height = 36,
             CornerRadius = new CornerRadius(4),
-            Background = selected ? Ui.SubtleSecondary : Ui.Transparent,
+            Background = selected ? subtleFill : Ui.Transparent,
             Margin = new Thickness(0, 1, 0, 1),
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
@@ -179,7 +193,7 @@ public sealed class SidebarView
                     {
                         Model.Destination = Destination.Project(project.Id);
                         Model.ShowWorkItems(label: label);
-                    }, $"sidebar-label-{label.Name}", icon: Ui.Dot(Ui.Token(label.Color), 9).Width(16));
+                    }, $"sidebar-label-{label.Name}", icon: new Grid { Width = 16, Children = { Ui.Dot(Ui.Token(label.Color), 9).Center() } });
                 }).ToList()));
             }
         }
@@ -192,7 +206,7 @@ public sealed class SidebarView
     {
         var icon = new Button
         {
-            Content = Parts.ProjectIcon(project, 18),
+            Content = Parts.ProjectIcon(project, 18, foreground: primaryInk),
             Width = 36,
             Height = 36,
             Padding = new Thickness(0),
@@ -230,7 +244,7 @@ public sealed class SidebarView
         }
         else
         {
-            var title = Ui.Text(project.Name.Length == 0 ? "Untitled" : project.Name, 16, FontWeights.SemiBold).Id("sidebar-project-name");
+            var title = Ui.Text(project.Name.Length == 0 ? "Untitled" : project.Name, 16, FontWeights.SemiBold, primaryInk).Id("sidebar-project-name");
             title.DoubleTapped += (_, _) => Model.BeginRename(project);
             name = title;
         }
@@ -310,16 +324,17 @@ public sealed class SidebarView
     {
         var folded = shell.Settings.String(SettingKey.FoldedSidebarSections).Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         var isFolded = folded.Contains(key);
-        var chevron = Ui.Icon(isFolded ? "" : "", 10, Ui.TextTertiary);
+        var chevron = Ui.Icon(isFolded ? "" : "", 10, tertiaryInk);
         var header = new Border
         {
-            Child = Ui.Columns("*,auto", Ui.Caption(title, Ui.TextSecondary), chevron).Margin(12, 0, 12, 0),
+            Child = Ui.Columns("*,auto", Ui.Caption(title, secondaryInk), chevron).Margin(12, 0, 12, 0),
             Height = 32,
             Background = Ui.Transparent,
             CornerRadius = new CornerRadius(4),
             Margin = new Thickness(0, 12, 0, 0),
         }.Id($"sidebar-section-{key}", title);
-        Hover(header, false);
+        header.PointerEntered += (_, _) => header.Background = subtleFill;
+        header.PointerExited += (_, _) => header.Background = Ui.Transparent;
         header.Tapped += (_, _) =>
         {
             if (!folded.Remove(key)) folded.Add(key);
@@ -348,14 +363,16 @@ public sealed class SidebarView
         foreach (var project in Model.Projects)
         {
             var isCurrent = project.Id == current;
-            var content = isCurrent ? Parts.ProjectIcon(project, 16, dotWhenEmpty: true) : Ui.Dot(Ui.IsDark ? Ui.Argb(0x87, 0xFF, 0xFF, 0xFF) : Ui.Argb(0x72, 0, 0, 0), 6);
+            var content = isCurrent
+                ? Parts.ProjectIcon(project, 16, dotWhenEmpty: true, foreground: primaryInk)
+                : new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 6, Height = 6, Fill = tertiaryInk, VerticalAlignment = VerticalAlignment.Center };
             var dot = new Button
             {
                 Content = content,
                 Width = 32,
                 Height = 32,
                 Padding = new Thickness(0),
-                Background = isCurrent ? Ui.SubtleSecondary : Ui.Transparent,
+                Background = isCurrent ? subtleFill : Ui.Transparent,
                 BorderBrush = Ui.Transparent,
                 CornerRadius = new CornerRadius(16),
             }.Tip(project.Name).Id($"spacebar-project-{project.Key}", project.Name);
@@ -625,6 +642,7 @@ public sealed class SidebarPager : IPager
         var neighbor = neighborId is null ? null : shell.Model.ProjectWithId(neighborId);
         shell.Backdrop.Blend = (neighbor, neighborId is null ? 0 : progress);
         shell.Backdrop.Render();
+        sidebar.ApplyTheme();
     }
 
 

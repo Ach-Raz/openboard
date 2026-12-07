@@ -110,6 +110,12 @@ public sealed class MarkdownEditor
     }
 
 
+    public void RefreshTheme()
+    {
+        if (editing || text.Length == 0) Restyle(force: true);
+        else RenderPreview();
+    }
+
     private void ShowMode()
     {
         var showsEditor = editing || text.Length == 0;
@@ -417,7 +423,7 @@ public sealed class MarkdownEditor
         if (line.Symbol is MdSymbol.Bullet)
         {
             var indent = text.Substring(line.Start, line.Length).TakeWhile(char.IsWhiteSpace).Count();
-            content = Ui.Columns("auto,*", Ui.Text("•", BodySize, FontWeights.Bold, Ui.TextSecondary).Margin(indent * 6 + 4, 0, 10, 0), block);
+            content = Ui.Columns("auto,*", Ui.Text("•", BodySize, FontWeights.Bold, Ui.TextSecondary).Align(HorizontalAlignment.Left, VerticalAlignment.Top).Margin(indent * 6 + 4, 0, 10, 0), block);
         }
         else if (line.Symbol is MdSymbol.Unchecked or MdSymbol.Checked)
         {

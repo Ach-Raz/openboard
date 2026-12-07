@@ -10,7 +10,7 @@ namespace OpenBoard.App;
 
 public static class Parts
 {
-    public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false)
+    public static FrameworkElement ProjectIcon(Project? project, double size = 16, bool dotWhenEmpty = false, Brush? foreground = null)
     {
         var icon = project?.Icon ?? "";
         if (icon.Length == 0 && dotWhenEmpty) return Ui.Dot(Ui.Token(project?.Color ?? "gray"), size * 0.5).Center();
@@ -26,7 +26,7 @@ public static class Parts
                 LineHeight = size,
             };
         }
-        return Ui.Icon(ProjectIcons.Glyph(icon), size, Ui.TextPrimary).Center();
+        return Ui.Icon(ProjectIcons.Glyph(icon), size, foreground ?? Ui.TextPrimary).Center();
     }
 
     public static FrameworkElement StatusIcon(TaskStatus status, double size = 14) =>
