@@ -192,7 +192,8 @@ foreach ($theme in @('light', 'dark')) {
         Gone 'search-palette'
         Invoke-Ui 'titlebar-search'
         Wait 'search-field'
-        Click 'project-title'
+        # The palette covers the project title on a short window, so the click would land on the palette.
+        Click 'spacebar-project-WEB'
         Gone 'search-palette'
     }
 
@@ -246,11 +247,13 @@ foreach ($theme in @('light', 'dark')) {
         Keys 'ctrl+2'
         Wait 'board'
         Invoke-Ui 'card-WEB-6'
+        Wait 'task-panel'
         Invoke-Ui 'menu-task'
         Invoke-Ui 'command-mark-done'
         Start-Sleep -Seconds 1
         if ((Agent show WEB-6).status -ne 'done') { throw 'WEB-6 is not done' }
         Invoke-Ui 'card-WEB-6'
+        Wait 'task-panel'
         Invoke-Ui 'menu-task'
         Invoke-Ui 'command-archive-task'
         Gone 'card-WEB-6'

@@ -375,7 +375,7 @@ public sealed class ProjectView
                 $"progress-{module.Name}", $"{module.Name}, {progress.Done} of {progress.Total} complete",
                 () => Model.ShowWorkItems(module: module)));
         }
-        return Ui.Card(rows, 20, 12).Id("overview-modules");
+        return Ui.Card(rows, 20, 12).Id("overview-modules", "Modules");
     }
 
     private FrameworkElement? LabelSummary()
@@ -390,7 +390,7 @@ public sealed class ProjectView
             badge.HorizontalAlignment = HorizontalAlignment.Left;
             labels.Children.Add(badge);
         }
-        return Ui.Card(Ui.Column(12, Ui.Subtitle("Labels"), labels), 20, 12).Id("overview-labels");
+        return Ui.Card(Ui.Column(12, Ui.Subtitle("Labels"), labels), 20, 12).Id("overview-labels", "Labels");
     }
 
     private static Button OverviewLink(FrameworkElement content, string id, string name, Action action)
@@ -477,13 +477,13 @@ public sealed class ProjectView
         {
             var progress = Parts.Progress(Model.TasksInModule(module));
             var more = Ui.IconButton("", "More", () => { }, 14);
-            more.Flyout = Ui.Menu(Ui.Item("Edit…", () => Model.ModuleBeingEdited = module, ""), Ui.Item("Delete", () => Model.DeleteModule(module), ""));
+            more.Flyout = Parts.ModuleMenu(shell, module);
             var card = Ui.Card(Ui.Column(10,
                 Ui.Columns("auto,*,auto", Ui.Icon("", 16, Ui.TextSecondary).Margin(0, 0, 8, 0), Ui.BodyStrong(module.Name), more),
                 Ui.Text(module.Description.Length == 0 ? "No description." : module.Description, 13, null, Ui.TextSecondary, wrap: true).Height(38),
                 Parts.ProgressBar(progress.Fraction, Ui.Accent),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(module: module)).Id($"module-view-{module.Name}"))).Margin(0, 0, 12, 12).Id($"module-card-{module.Name}");
+                Ui.Button("View on Board", () => Model.ShowWorkItems(module: module)).Id($"module-view-{module.Name}"))).Margin(0, 0, 12, 12).Id($"module-card-{module.Name}", module.Name);
             card.ContextFlyout = Parts.ModuleMenu(shell, module);
             grid.Children.Add(card);
         }
@@ -508,7 +508,7 @@ public sealed class ProjectView
                     Ui.Caption($"{tasks.Count} {(tasks.Count == 1 ? "item" : "items")}")),
                 Parts.ProgressBar(progress.Fraction, Ui.Solid(Ui.Token(label.Color))),
                 Ui.Columns("*,auto", Ui.Caption($"{progress.Done} of {progress.Total} done"), Ui.Text(progress.Percent, 12, FontWeights.SemiBold)),
-                Ui.Button("View on Board", () => Model.ShowWorkItems(label: label)).Id($"label-view-{label.Name}"))).Margin(0, 0, 12, 12).Id($"label-card-{label.Name}");
+                Ui.Button("View on Board", () => Model.ShowWorkItems(label: label)).Id($"label-view-{label.Name}"))).Margin(0, 0, 12, 12).Id($"label-card-{label.Name}", label.Name);
             grid.Children.Add(card);
         }
         return grid.Id("labels-page", "Project labels");
