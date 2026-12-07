@@ -218,7 +218,7 @@ Destructive items have no text-editing shortcut (Delete only acts on the board/l
 | 18.1 | `APP_STORE` (only in /tmp for tests), `APP_SEED=1`, `APP_SET` | Same variables; test stores must be under `%TEMP%` | U |
 | 18.2 | Seed data (3 projects) | Ported | C, U |
 | 18.3 | `tools/snap.sh` snapshot checks (MODAL, SHORTCUT, SEARCH, NEWPROJECT, PROJECTMENU, PROJECTLIST, PINS, COMMAND, RENAME, HISTORY, CREATE, MARKDOWN, EDIT, DROP, AGENT, ARCHIVE) | `windows/tests/ui/run.ps1` with WinApp CLI (`winapp ui`) + screenshots light/dark | U |
-| 18.4 | Release: DMG on tag | GitHub Actions `windows.yml`: self-contained zips (x64, arm64) with app + `openboard.exe`, attached to the release | CI |
+| 18.4 | Release: DMG on tag | GitHub Actions `release.yml`: self-contained zips (x64, arm64) with app + `openboard.exe`, attached to the release after the DMG job | CI |
 
 ## Not ported, on purpose
 
