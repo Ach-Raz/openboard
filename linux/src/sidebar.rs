@@ -35,6 +35,7 @@ pub fn build(app: &A) {
     let controls = ui::hbox(0);
     controls.set_height_request(26);
     let lights = gtk::WindowControls::new(gtk::PackType::Start);
+    lights.set_decoration_layout(Some("minimize,maximize,close:"));
     lights.add_css_class("ob-lights");
     lights.set_valign(gtk::Align::Center);
     controls.append(&lights);
